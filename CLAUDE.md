@@ -19,3 +19,4 @@
 - Miniatura guardada no app: JPEG de 1200 px (`MINI` em `App.jsx`). Tocar na imagem do detalhe abre em tamanho grande.
 - Login: Google ou e-mail e senha (Supabase Auth do gerenciador-casa). Sem e-mail de recuperação (o Supabase do gerenciador não tem SMTP próprio): senha nova de outra conta é posta pelo Claude via Admin API; dentro do app, Resumo → "Criar ou trocar senha".
 - Não mexer em nada do gerenciador-casa que não comece com `saude`.
+- Tabela nova: na mesma migration, `grant select, insert, update, delete on public.<tabela> to authenticated, service_role;` (Supabase deixou de dar acesso automático a tabelas novas a partir de 30/10/2026). Novos apps também usam este projeto, cada um com seu prefixo (decisão do Fausto, 20/10).
