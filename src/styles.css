@@ -146,6 +146,16 @@ nav.tabs .in { max-width: 480px; margin: 0 auto; display: flex; }
 .login { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 24px 16px; text-align: center; }
 .login img { width: 200px; }
 .login .primary { max-width: 360px; }
+.login { gap: 20px; }
+.ou { width: 100%; max-width: 360px; display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 14px; font-weight: 700; }
+.ou::before, .ou::after { content: ""; flex: 1; height: 1.5px; background: var(--line); }
+.login-form { width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 12px; }
+.login-form input { width: 100%; min-width: 0; display: block; -webkit-appearance: none; appearance: none; min-height: 56px; border-radius: 16px; border: 1.5px solid var(--line); background: var(--card); padding: 12px 16px; font-size: 17px; font-weight: 600; }
+.login-form input:focus { border-color: var(--exa); outline: none; }
+.senha-campo { position: relative; }
+.senha-campo input { padding-right: 96px; }
+.senha-campo .ver { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); min-height: 40px; padding: 0 12px; border: 0; border-radius: 12px; background: transparent; font-size: 15px; font-weight: 800; color: var(--muted); }
+.note.erro { color: var(--warn); font-weight: 700; }
 
 /* Impressão do resumo: só a folha, preto no branco. */
 @media print {
@@ -156,3 +166,49 @@ nav.tabs .in { max-width: 480px; margin: 0 auto; display: flex; }
   .wrap { max-width: none; padding: 0; }
   .paper { box-shadow: none; padding: 0; }
 }
+
+.item:disabled { color: inherit; opacity: 1; cursor: default; }
+
+/* anexos: nota fiscal e comprovante */
+.anexos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 16px 0; }
+.anexo { position: relative; }
+.anexo-btn { width: 100%; aspect-ratio: 1 / 1; border-radius: 20px; border: 2px dashed color-mix(in srgb, var(--c) 50%, transparent); background: var(--cb); color: var(--c); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; overflow: hidden; padding: 0; position: relative; }
+.anexo.cheio .anexo-btn { border-style: solid; border-color: var(--c); background: var(--card); }
+.anexo.cheio .anexo-btn img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.anexo.cheio .anexo-rot { position: absolute; left: 8px; right: 8px; bottom: 8px; background: var(--c); color: var(--on); border-radius: 12px; padding: 6px 8px; justify-content: center; }
+.anexo-rot { font-size: 16px; font-weight: 800; display: flex; align-items: center; gap: 6px; }
+.anexo.sobre .anexo-btn { outline: 3px solid var(--c); outline-offset: 3px; }
+.anexo-x { position: absolute; top: -8px; right: -8px; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--card); color: var(--ink); box-shadow: var(--shadow); display: grid; place-items: center; }
+.anexo-x.armed { background: var(--warn); color: var(--bg); }
+.axmarks { display: flex; flex-direction: column; gap: 6px; color: var(--c); align-self: center; }
+
+/* foto da embalagem do remédio */
+.embalagem { display: flex; flex-direction: column; gap: 6px; }
+.embalagem-btn { position: relative; width: 100%; height: 170px; border-radius: 20px; border: 2px dashed color-mix(in srgb, var(--c) 50%, transparent); background: var(--cb); color: var(--c); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; overflow: hidden; padding: 0; }
+.embalagem-btn.cheio { border-style: solid; border-color: var(--c); background: var(--card); }
+.embalagem-btn.cheio img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.embalagem-rot { font-size: 16px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
+.embalagem-btn.cheio .embalagem-rot { position: absolute; left: 10px; right: 10px; bottom: 10px; justify-content: center; background: var(--c); color: var(--on); border-radius: 12px; padding: 8px; }
+
+/* notas da farmácia */
+.itens-nota { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.itens-nota li { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; padding: 8px 12px; background: var(--card); border-radius: 12px; }
+
+/* valor da nota / comprovante */
+.valor-anexo { margin-top: 8px; display: flex; align-items: center; gap: 6px; background: var(--card); border-radius: 14px; padding: 0 12px; min-height: 48px; box-shadow: var(--shadow); font-weight: 800; color: var(--c); }
+.valor-anexo input { flex: 1; min-width: 0; border: 0; background: transparent; font-size: 18px; font-weight: 800; color: var(--ink); padding: 10px 0; outline: none; }
+.valor-anexo.lendo { color: var(--muted); font-size: 14px; }
+/* gastos do ano na tela inicial */
+.gastos { margin-top: 18px; background: var(--card); border-radius: 22px; padding: 16px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 8px; }
+.gastos-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.gastos-top span { font-size: 15px; color: var(--muted); font-weight: 700; }
+.gastos-top b { font-size: 24px; }
+.gasto { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: none; padding: 6px 0; font-size: 17px; font-weight: 700; color: var(--ink); text-align: left; }
+.gasto .ico.sm { width: 40px; height: 40px; border-radius: 12px; background: var(--cb); color: var(--c); display: grid; place-items: center; flex-shrink: 0; }
+.gasto b { font-size: 17px; }
+
+.ordem { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ordem > span { font-size: 13px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+.ordem .chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
+
+.aviso-versao { position: fixed; left: 50%; transform: translateX(-50%); top: calc(10px + env(safe-area-inset-top, 0px)); z-index: 40; display: inline-flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 22px; border: 0; border-radius: 999px; background: var(--strong); color: var(--on-strong); font-size: 16px; font-weight: 800; box-shadow: 0 6px 24px rgba(0,0,0,.22); white-space: nowrap; cursor: pointer; }

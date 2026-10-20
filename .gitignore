@@ -3,3 +3,4 @@ dist
 .env*
 .wrangler
 .teste
+vite.config.js.timestamp-*
