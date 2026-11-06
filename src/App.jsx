@@ -60,6 +60,22 @@ async function capaDoPdf(file, max) {
   await page.render({ canvasContext: ctx, viewport: vp }).promise;
   return await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("blob"))), "image/jpeg", 0.85));
 }
+// Várias fotos (receita de 3 páginas, por exemplo) viram UM PDF, uma página por foto.
+// Assim o documento continua sendo um só: uma leitura, um original no Drive.
+async function fotosParaPdf(files) {
+  const { PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  for (const f of files) {
+    const jpeg = await paraJpeg(f, 2000);
+    const img = await pdf.embedJpg(new Uint8Array(await jpeg.arrayBuffer()));
+    const page = pdf.addPage([img.width, img.height]);
+    page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+  }
+  const bytes = await pdf.save();
+  return new File([bytes], `receita-${files.length}-paginas.pdf`, { type: "application/pdf" });
+}
+const ehPdfFile = (file) => file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
+const ehImgFile = (file) => (file.type || "").startsWith("image/") || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name || "");
 const extDe = (file) => {
   const m = /\.([a-z0-9]{2,5})$/i.exec(file.name || "");
   if (m) return m[1].toLowerCase();
@@ -160,20 +176,25 @@ function Principal({ user }) {
   /* ---------- novo documento ---------- */
   const escolher = (para) => { pickFor.current = para; if (pickRef.current) { pickRef.current.value = ""; pickRef.current.click(); } };
 
-  async function comecar(file, preset) {
-    if (!file) return;
-    const ehPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
-    const ehImg = (file.type || "").startsWith("image/") || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name || "");
-    if (!ehPdf && !ehImg) { toast("Envie uma foto ou um PDF."); return; }
-    if (file.size > 30 * 1024 * 1024) { toast("Arquivo grande demais (máximo 30 MB)."); return; }
+  async function comecar(arquivos, preset) {
+    const lista = Array.from(arquivos && arquivos.length !== undefined && !(arquivos instanceof File) ? arquivos : [arquivos]).filter(Boolean);
+    if (!lista.length) return;
+    if (lista.some((f) => !ehPdfFile(f) && !ehImgFile(f))) { toast("Envie fotos ou um PDF."); return; }
+    if (lista.length > 1 && lista.some(ehPdfFile)) { toast("Escolha várias fotos ou um PDF só, não os dois juntos."); return; }
+    if (lista.length > 20) { toast("Máximo de 20 fotos por documento."); return; }
+    if (lista.some((f) => f.size > 30 * 1024 * 1024)) { toast("Arquivo grande demais (máximo 30 MB)."); return; }
+    const varias = lista.length > 1;
+    const ehPdf = varias || ehPdfFile(lista[0]);
     const id = crypto.randomUUID();
-    const n = { id, ehPdf, previewUrl: "", status: "preparando", erro: "", salvando: false,
+    const n = { id, ehPdf, paginas: lista.length, previewUrl: "", status: "preparando", erro: "", salvando: false,
       form: { categoria: preset === "exame" ? "exame" : "receita", medico: "", crm: "", data: "", exame_nome: "", local: "", exame_tipo: "lab" },
       remedios: [], pedidos: [], paths: {} };
     setNovo(n); if (view !== "novo") setPrev(view); setView("novo"); setDetalhe(null); window.scrollTo(0, 0);
     try {
       const uid = user.id;
-      const miniatura = ehPdf ? await capaDoPdf(file, 700) : await paraJpeg(file, 700, 0.8);
+      // Várias fotos → um PDF (a miniatura é a primeira foto).
+      const file = varias ? await fotosParaPdf(lista) : lista[0];
+      const miniatura = varias ? await paraJpeg(lista[0], 700, 0.8) : ehPdf ? await capaDoPdf(file, 700) : await paraJpeg(file, 700, 0.8);
       const leitura = ehPdf ? null : await paraJpeg(file, 2000);
       const original = file;
       const ext = ehPdf ? "pdf" : extDe(file);
@@ -244,7 +265,7 @@ function Principal({ user }) {
     const enter = (e) => { if (tem(e)) { depth++; document.body.classList.add("dragging"); } };
     const leave = () => { depth = Math.max(0, depth - 1); if (!depth) document.body.classList.remove("dragging"); };
     const over = (e) => { if (tem(e)) e.preventDefault(); };
-    const drop = (e) => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); depth = 0; document.body.classList.remove("dragging"); comecar(e.dataTransfer.files[0], view === "exames" ? "exame" : "auto"); };
+    const drop = (e) => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); depth = 0; document.body.classList.remove("dragging"); comecar(e.dataTransfer.files, view === "exames" ? "exame" : "auto"); };
     document.addEventListener("dragenter", enter); document.addEventListener("dragleave", leave);
     document.addEventListener("dragover", over); document.addEventListener("drop", drop);
     return () => { document.removeEventListener("dragenter", enter); document.removeEventListener("dragleave", leave); document.removeEventListener("dragover", over); document.removeEventListener("drop", drop); };
@@ -268,8 +289,8 @@ function Principal({ user }) {
 
   return (
     <>
-      <input ref={pickRef} type="file" accept="image/*,application/pdf" className="sr" tabIndex={-1} aria-hidden="true"
-        onChange={(e) => { const f = e.target.files && e.target.files[0]; if (f) comecar(f, pickFor.current); }} />
+      <input ref={pickRef} type="file" accept="image/*,application/pdf" multiple className="sr" tabIndex={-1} aria-hidden="true"
+        onChange={(e) => { if (e.target.files && e.target.files.length) comecar(e.target.files, pickFor.current); }} />
       {tela}
       {view !== "novo" && <Abas view={detalhe ? "" : view} ir={ir} />}
       {folha && <Folha folha={folha} setFolha={setFolha} dados={dados} toast={toast} carregar={carregar} />}
@@ -342,7 +363,7 @@ function Home({ dados, urls, ir, escolher, setDetalhe }) {
       </header>
       <button className="big-add" onClick={() => escolher("auto")}>
         <span className="bx"><Ic n="camera" s={34} /></span>
-        <span><b>Adicionar documento</b><span>Foto ou arquivo. O app lê sozinho.</span></span>
+        <span><b>Adicionar documento</b><span>Uma ou mais fotos, ou um PDF. O app lê sozinho.</span></span>
       </button>
       <div className="tiles">
         {tile("s-rec", "receitas", "doc", receitas.length, "Receitas", "e pedidos")}
@@ -364,7 +385,7 @@ function Receitas({ dados, urls, filtro, setFiltro, ir, escolher, setDetalhe }) 
       <Chips k="rec" filtro={filtro} setFiltro={setFiltro} opcoes={[["todos", "Todos"], ["receita", "Receitas"], ["pedido", "Pedidos"]]} />
       {!dados.ok ? <p className="loading">Carregando…</p> : lista.length
         ? <div className="list">{lista.map((d) => <DocItem key={d.id} d={d} urls={urls} abrir={setDetalhe} />)}</div>
-        : <Vazio icon="doc" titulo="Nenhum documento" texto="Tire uma foto da receita ou do pedido. O app preenche médico, CRM e data.">
+        : <Vazio icon="doc" titulo="Nenhum documento" texto="Tire uma foto da receita ou do pedido (pode escolher várias fotos, uma por página). O app preenche médico, CRM e data.">
             <button className="primary" onClick={() => escolher("auto")}><Ic n="camera" s={24} /> Adicionar</button>
           </Vazio>}
     </div>
@@ -449,9 +470,10 @@ function Novo({ n, setN, salvar, cancelar, escolher }) {
   );
   const seg = (k, v, l) => <button key={v} aria-pressed={f[k] === v} onClick={() => set(k, v)}>{l}</button>;
   let st = null;
-  if (n.status === "preparando" || n.status === "enviando") st = <span className="pill"><span className="spin" /> Enviando…</span>;
+  const pags = n.paginas > 1 ? ` (${n.paginas} páginas)` : "";
+  if (n.status === "preparando" || n.status === "enviando") st = <span className="pill"><span className="spin" /> {n.paginas > 1 ? `Juntando ${n.paginas} páginas…` : "Enviando…"}</span>;
   else if (n.status === "lendo") st = <span className="pill"><span className="spin" /> Lendo o documento…</span>;
-  else if (n.status === "pronto") st = <span className="pill"><Ic n="check" s={16} w={2.6} /> Lido automaticamente</span>;
+  else if (n.status === "pronto") st = <span className="pill"><Ic n="check" s={16} w={2.6} /> Lido automaticamente{pags}</span>;
   else if (n.status === "manual") st = <span className="pill"><Ic n="edit" s={16} w={2.2} /> Não consegui ler. Preencha</span>;
   const pronto = ["pronto", "manual"].includes(n.status);
   return (
