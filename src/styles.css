@@ -238,3 +238,7 @@ nav.tabs .in { max-width: 480px; margin: 0 auto; display: flex; }
 .fit-d.ok { color: var(--ok); } .fit-d.ruim { color: var(--ruim); }
 .fit-ul { margin: 0; padding: 0 0 10px 20px; display: grid; gap: 8px; font-size: 15px; }
 .fit-mail { display: flex; align-items: center; gap: 8px; margin: 0 4px; }
+.fit-row { display: flex; gap: 10px; align-items: stretch; }
+.fit-row .item { flex: 1; min-width: 0; }
+.fit-x { width: 60px; height: auto; min-height: 60px; border-radius: 20px; color: var(--warn); }
+.fit-x.armed { width: 84px; background: var(--warn); color: var(--bg); font-size: 14px; font-weight: 800; }

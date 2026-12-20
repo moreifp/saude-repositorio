@@ -759,8 +759,22 @@ function Exames({ dados, urls, filtro, setFiltro, ir, escolher, setDetalhe }) {
   );
 }
 
-function FitMass({ dados, urls, ir, escolher, setDetalhe }) {
+function FitMass({ dados, urls, ir, escolher, setDetalhe, apagarDoc }) {
   const lista = dados.docs.filter(ehFit).sort(porData);
+  const [armado, setArmado] = useState(""); // lixeira: o 1º toque arma, o 2º apaga
+  const armT = useRef(0);
+  const apagar = async (d) => {
+    clearTimeout(armT.current);
+    if (armado !== d.id) { setArmado(d.id); armT.current = setTimeout(() => setArmado(""), 4000); return; }
+    setArmado("");
+    // A comparação guardada (e o aviso de e-mail) que usou a medição apagada deixa de valer.
+    for (const o of lista) {
+      if (o.id === d.id || !o.fitmass_analise) continue;
+      let c = ""; try { c = JSON.parse(o.fitmass_analise).comparado_com || ""; } catch { c = ""; }
+      if (c && c === (d.data || (d.created_at || "").slice(0, 10))) await supabase.from("saude_documentos").update({ fitmass_analise: null, fitmass_email_em: null }).eq("id", o.id);
+    }
+    await apagarDoc(d);
+  };
   const [a, b] = lista; // a = mais recente, b = anterior
   const linhas = a ? FIT_PRINCIPAIS.map(([k, nome]) => {
     const m = fitMedida(a, k); if (!m) return null;
@@ -792,7 +806,13 @@ function FitMass({ dados, urls, ir, escolher, setDetalhe }) {
           </div>}
           {a.fitmass_email_em && <p className="t2 fit-mail"><Ic n="mail" s={18} /> Comparação enviada por e-mail em {fmtData(a.fitmass_email_em)}</p>}
           <h2>Medições · {lista.length}</h2>
-          <div className="list">{lista.map((d) => <DocItem key={d.id} d={d} urls={urls} abrir={setDetalhe} />)}</div>
+          <div className="list">{lista.map((d) => (
+            <div key={d.id} className="fit-row">
+              <DocItem d={d} urls={urls} abrir={setDetalhe} />
+              <button className={`iconbtn fit-x ${armado === d.id ? "armed" : ""}`} onClick={() => apagar(d)} aria-label={armado === d.id ? "Toque de novo para apagar" : `Apagar a medição de ${fmtData(d.data) || "sem data"}`}>
+                {armado === d.id ? <span>Apagar?</span> : <Ic n="trash" s={26} />}
+              </button>
+            </div>))}</div>
         </>}
     </div>
   );
