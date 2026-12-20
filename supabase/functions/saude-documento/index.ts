@@ -9,6 +9,7 @@
 //   { action: "ler_nota", id }  → lê a nota fiscal da farmácia (id = saude_notas.id)
 //   { action: "nota_drive", id } → manda a nota da farmácia ao Drive
 //   { action: "pendentes" }   → reenvia ao Drive o que ficou para trás
+//   { action: "fitmass_email" } → compara o FitMass mais recente com o anterior e manda o e-mail (uma vez por medição)
 //
 // Arquivos: bucket privado `saude-inbox/<user>/<id>.<ext>` (original) e
 // `saude-inbox/<user>/<id>-ler.jpg` (versão para leitura, só de fotos).
@@ -26,6 +27,8 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const ANTHROPIC_KEY = Deno.env.get("ANTHROPIC_API_KEY") ?? "";
+const RESEND_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
+const APP_URL = "https://saude.evoque.global";
 const MODELO = Deno.env.get("SAUDE_MODELO") || "claude-sonnet-5-5";
 const DONO = (Deno.env.get("SAUDE_DONO_EMAIL") ?? "fausto.moreira@gmail.com").trim().toLowerCase();
 // Contas com acesso. Só o dono usa o Google Drive; as outras guardam só a miniatura
@@ -50,7 +53,7 @@ const erroMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const INSTRUCAO = `Você lê documentos médicos brasileiros (foto ou PDF) do próprio paciente, para o arquivo pessoal de saúde dele.
 Responda SOMENTE com um objeto JSON, sem texto antes ou depois, neste formato:
-{"categoria":"receita"|"pedido"|"exame","medico":"","crm":"","especialidade":"","data":"AAAA-MM-DD","remedios":[{"nome":"","dose":"","horario":""}],"pedidos":[""],"exame":{"nome":"","local":"","tipo":"lab"|"img"}}
+{"categoria":"receita"|"pedido"|"exame","medico":"","crm":"","especialidade":"","data":"AAAA-MM-DD","remedios":[{"nome":"","dose":"","horario":""}],"pedidos":[""],"exame":{"nome":"","local":"","tipo":"lab"|"img"|"fitmass"}}
 Regras:
 - categoria: "receita" = receita ou prescrição de remédios; "pedido" = pedido ou solicitação de exames; "exame" = resultado de exame, laudo de imagem ou documento de hospital.
 - medico: nome do médico como está escrito, com "Dr." ou "Dra." se houver.
@@ -59,14 +62,26 @@ Regras:
 - data: data de emissão (para resultado de exame, a data da coleta ou do laudo), formato AAAA-MM-DD.
 - remedios: só para receita. nome do remédio com a concentração (ex.: "Dipirona 1 g"); dose = quantidade por vez (ex.: "1 comprimido"); horario = posologia curta (ex.: "12 em 12 h", "Antes de dormir", "Se tiver dor").
 - pedidos: nomes curtos dos exames pedidos.
-- exame: só para resultado. nome curto do exame; local = laboratório, clínica ou hospital; tipo "img" para raio-X, ultrassom, tomografia, ressonância, ecocardiograma, endoscopia e similares, senão "lab".
+- exame: só para resultado. nome curto do exame; local = laboratório, clínica ou hospital; tipo "img" para raio-X, ultrassom, tomografia, ressonância, ecocardiograma, endoscopia e similares; tipo "fitmass" para avaliação de composição corporal / bioimpedância (FitMass, InBody e similares: massa muscular, massa de gordura, % de gordura); senão "lab".
 - Deixe "" ou [] o que não conseguir ler com segurança. Não invente nada.`;
 
 type Lido = {
   categoria?: string; medico?: string; crm?: string; especialidade?: string; data?: string;
   remedios?: Array<{ nome?: string; dose?: string; horario?: string }>;
   pedidos?: string[]; exame?: { nome?: string; local?: string; tipo?: string };
+  local?: string; medidas?: Array<{ chave?: string; nome?: string; valor?: unknown; unidade?: string }>;
 };
+
+// FitMass (bioimpedância): todas as medidas do relatório, com chaves padronizadas para comparar uma medição com a outra.
+const INSTRUCAO_FITMASS = `Você lê o relatório de uma avaliação de composição corporal por bioimpedância (FitMass, InBody e similares) do próprio paciente, para o arquivo pessoal de saúde dele.
+Responda SOMENTE com um objeto JSON, sem texto antes ou depois, neste formato:
+{"data":"AAAA-MM-DD","local":"","medidas":[{"chave":"","nome":"","valor":0,"unidade":""}]}
+Regras:
+- data: data da avaliação. local: academia, clínica ou laboratório, se estiver escrito.
+- medidas: TODAS as medidas numéricas do paciente que aparecem no relatório, inclusive as por segmento (braços, pernas, tronco). Não inclua faixas de referência, metas, ideais nem dados de avaliações anteriores.
+- chave: use exatamente estas para as principais, quando existirem: peso, altura, imc, massa_muscular (massa muscular esquelética), massa_gordura, percentual_gordura, massa_magra (massa livre de gordura), agua_corporal, gordura_visceral, taxa_metabolica_basal, massa_ossea, proteina, minerais, relacao_cintura_quadril, idade_metabolica, pontuacao. Para as demais, crie uma chave curta em minúsculas, sem acento, com _ (ex.: "musculo_braco_direito", "gordura_tronco").
+- nome: nome curto em português, como no relatório. valor: número (ponto como separador decimal). unidade: "kg", "%", "kcal", "cm", "L", "nível", "anos", "pontos" ou "".
+- Não invente nada: só o que estiver escrito.`;
 
 function b64(bytes: Uint8Array): string {
   let s = "";
@@ -74,7 +89,7 @@ function b64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
-async function lerComClaude(bytes: Uint8Array, mime: string, sistema: string = INSTRUCAO): Promise<Lido> {
+async function lerComClaude(bytes: Uint8Array, mime: string, sistema: string = INSTRUCAO, maxTokens = 1500): Promise<Lido> {
   if (!ANTHROPIC_KEY) throw new Error("ANTHROPIC_API_KEY ausente");
   const bloco = mime === "application/pdf"
     ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: b64(bytes) } }
@@ -84,7 +99,7 @@ async function lerComClaude(bytes: Uint8Array, mime: string, sistema: string = I
     headers: { "content-type": "application/json", "x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01" },
     body: JSON.stringify({
       model: MODELO,
-      max_tokens: 1500,
+      max_tokens: maxTokens,
       system: sistema,
       messages: [{ role: "user", content: [bloco, { type: "text", text: "Leia este documento e responda só com o JSON." }] }],
     }),
@@ -99,6 +114,12 @@ async function lerComClaude(bytes: Uint8Array, mime: string, sistema: string = I
 }
 
 const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+const num = (v: unknown) => {
+  let t = String(v ?? "").replace(/[^0-9.,-]/g, "");
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  const n = typeof v === "number" ? v : parseFloat(t);
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+};
 
 const INSTRUCAO_REMEDIO = `Você lê a foto da embalagem (caixa, frasco ou cartela) de um remédio brasileiro, para a lista pessoal de remédios do paciente.
 Responda SOMENTE com um objeto JSON, sem texto antes ou depois, neste formato:
@@ -149,9 +170,12 @@ async function ler(admin: SupabaseClient, userId: string, id: string) {
   if (dlErr || !blob) return json({ error: "Não consegui abrir o arquivo" }, 500);
   const mime = doc.arquivo_tipo === "pdf" ? "application/pdf" : (blob.type && blob.type.startsWith("image/") ? blob.type : "image/jpeg");
 
-  let lido: Lido;
+  let lido: Lido = {};
+  let fit: Lido | null = null;
   try {
-    lido = await lerComClaude(new Uint8Array(await blob.arrayBuffer()), mime);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (doc.exame_tipo !== "fitmass") lido = await lerComClaude(bytes, mime);
+    if (doc.exame_tipo === "fitmass" || s(lido.exame?.tipo) === "fitmass") fit = await lerComClaude(bytes, mime, INSTRUCAO_FITMASS, 6000);
   } catch (e) {
     console.error("saude-documento ler:", erroMsg(e));
     await admin.from("saude_documentos").update({ leitura: "erro" }).eq("id", id);
@@ -164,6 +188,22 @@ async function ler(admin: SupabaseClient, userId: string, id: string) {
     .filter((m) => s(m?.nome)).map((m) => ({ nome: s(m.nome), dose: s(m.dose), horario: s(m.horario) }));
   const pedidos = (Array.isArray(lido.pedidos) ? lido.pedidos : []).map(s).filter(Boolean);
   const ex = lido.exame ?? {};
+  if (fit) {
+    const medidas = (Array.isArray(fit.medidas) ? fit.medidas : [])
+      .map((m) => ({ chave: s(m?.chave).toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 60), nome: s(m?.nome).slice(0, 80), valor: num(m?.valor), unidade: s(m?.unidade).slice(0, 12) }))
+      .filter((m) => m.chave && m.nome && m.valor != null).slice(0, 80);
+    const camposFit = {
+      categoria: "exame", medico: "", crm: "", especialidade: "", remedios: [], pedidos: [],
+      data: /^\d{4}-\d{2}-\d{2}$/.test(s(fit.data)) ? s(fit.data) : data,
+      exame_nome: "FitMass", local: s(fit.local) || s(ex.local), exame_tipo: "fitmass", medidas, leitura: "pronto",
+    };
+    await admin.from("saude_documentos").update(camposFit).eq("id", id);
+    if (doc.leitura_path) {
+      await admin.storage.from(INBOX).remove([doc.leitura_path]);
+      await admin.from("saude_documentos").update({ leitura_path: null }).eq("id", id);
+    }
+    return json({ ok: true, documento: camposFit });
+  }
   const campos = {
     categoria,
     medico: s(lido.medico),
@@ -183,6 +223,102 @@ async function ler(admin: SupabaseClient, userId: string, id: string) {
     await admin.from("saude_documentos").update({ leitura_path: null }).eq("id", id);
   }
   return json({ ok: true, documento: { ...campos, remedios: categoria === "receita" ? remedios : [] } });
+}
+
+// ---------------------------------------------------------------------------
+// FitMass: compara a medição mais recente com a anterior e manda o e-mail (uma vez por medição)
+
+type Medida = { chave: string; nome: string; valor: number; unidade: string };
+const FIT_ORDEM = ["peso", "massa_muscular", "massa_gordura", "percentual_gordura", "massa_magra", "gordura_visceral", "imc", "agua_corporal", "taxa_metabolica_basal", "idade_metabolica", "pontuacao"];
+const FIT_SOBE_BOM = new Set(["massa_muscular", "massa_magra", "pontuacao", "taxa_metabolica_basal"]);
+const FIT_DESCE_BOM = new Set(["massa_gordura", "percentual_gordura", "gordura_visceral", "idade_metabolica"]);
+const esc = (v: unknown) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const nBr = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+const dBr = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
+const diaDe = (d: { data?: string | null; created_at: string }) => d.data ?? String(d.created_at).slice(0, 10);
+
+async function perguntarClaude(sistema: string, texto: string, maxTokens = 2000): Promise<string> {
+  if (!ANTHROPIC_KEY) throw new Error("ANTHROPIC_API_KEY ausente");
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model: MODELO, max_tokens: maxTokens, system: sistema, messages: [{ role: "user", content: texto }] }),
+  });
+  const txt = await r.text();
+  if (!r.ok) throw new Error(`claude ${r.status}: ${txt.slice(0, 300)}`);
+  return (JSON.parse(txt).content ?? []).filter((c: { type: string }) => c.type === "text").map((c: { text: string }) => c.text).join("");
+}
+
+const INSTRUCAO_FITMASS_ANALISE = `Você recebe as avaliações de composição corporal (bioimpedância FitMass) de uma pessoa, da mais antiga para a mais recente, e escreve para ela mesma uma comparação da mais recente com a anterior.
+Responda SOMENTE com um objeto JSON, sem texto antes ou depois:
+{"resumo":"","melhorou":[""],"atencao":[""],"sugestoes":[""]}
+Regras:
+- Português do Brasil, frases curtas e diretas, tratando a pessoa por "você". Sem alarmismo.
+- resumo: 1 ou 2 frases com o principal que mudou (use os números).
+- melhorou: o que evoluiu bem (até 4 itens, com os números). atencao: o que piorou ou merece cuidado (até 4 itens). Lista vazia se não houver.
+- sugestoes: 3 a 5 coisas práticas para melhorar até a próxima medição (treino de força, proteína, sono, hidratação, constância da medição etc.), ligadas ao que os números mostram. Nada de remédios, suplementos com dose ou dietas restritivas.
+- Diferenças muito pequenas (menos de 0,5 kg ou 0,5 ponto percentual) podem ser só variação da medição: diga isso em vez de tratar como mudança.
+- Use só os números recebidos. Não invente medidas.`;
+
+async function fitmassEmail(admin: SupabaseClient, userId: string, forcar = false): Promise<string> {
+  const { data: docs } = await admin.from("saude_documentos").select("id, data, created_at, local, medidas, fitmass_email_em")
+    .eq("user_id", userId).eq("confirmado", true).eq("categoria", "exame").eq("exame_tipo", "fitmass").eq("leitura", "pronto");
+  const lista = (docs ?? []).filter((d) => Array.isArray(d.medidas) && d.medidas.length > 0)
+    .sort((a, b) => diaDe(b).localeCompare(diaDe(a)) || String(b.created_at).localeCompare(String(a.created_at)));
+  if (lista.length < 2) return "primeira";
+  const [atual, anterior] = lista;
+  if (atual.fitmass_email_em && !forcar) return "ja-enviado";
+  if (!RESEND_KEY) return "sem-email";
+  const { data: u } = await admin.auth.admin.getUserById(userId);
+  const para = (u?.user?.email ?? "").toLowerCase();
+  if (!para) return "sem-email";
+  // Reserva o envio (duas chamadas ao mesmo tempo não mandam dois e-mails).
+  if (!forcar) {
+    const { data: res } = await admin.from("saude_documentos").update({ fitmass_email_em: new Date().toISOString() }).eq("id", atual.id).is("fitmass_email_em", null).select("id");
+    if (!res?.length) return "ja-enviado";
+  }
+  try {
+    const historico = lista.slice(0, 6).reverse().map((d) => ({ data: diaDe(d), medidas: (d.medidas as Medida[]).map((m) => ({ nome: m.nome, chave: m.chave, valor: m.valor, unidade: m.unidade })) }));
+    let an: { resumo?: string; melhorou?: string[]; atencao?: string[]; sugestoes?: string[] } = {};
+    const resp = await perguntarClaude(INSTRUCAO_FITMASS_ANALISE, JSON.stringify(historico));
+    const ini = resp.indexOf("{"), fim = resp.lastIndexOf("}");
+    if (ini >= 0 && fim > ini) an = JSON.parse(resp.slice(ini, fim + 1));
+    const lst = (v: unknown) => (Array.isArray(v) ? v.map(s).filter(Boolean).slice(0, 6) : []);
+    const analise = { resumo: s(an.resumo), melhorou: lst(an.melhorou), atencao: lst(an.atencao), sugestoes: lst(an.sugestoes), comparado_com: diaDe(anterior) };
+
+    // Tabela feita com os números gravados (não pelo modelo).
+    const antes = new Map((anterior.medidas as Medida[]).map((m) => [m.chave, m]));
+    const ord = (k: string) => { const i = FIT_ORDEM.indexOf(k); return i < 0 ? 99 : i; };
+    const linhas = (atual.medidas as Medida[]).filter((m) => antes.has(m.chave)).sort((a, b) => ord(a.chave) - ord(b.chave)).map((m) => {
+      const a = antes.get(m.chave)!; const dif = Math.round((m.valor - a.valor) * 100) / 100;
+      const bom = (dif > 0 && FIT_SOBE_BOM.has(m.chave)) || (dif < 0 && FIT_DESCE_BOM.has(m.chave));
+      const ruim = (dif < 0 && FIT_SOBE_BOM.has(m.chave)) || (dif > 0 && FIT_DESCE_BOM.has(m.chave));
+      const cor = dif === 0 ? "#4C5D6E" : bom ? "#1B7F4B" : ruim ? "#B42318" : "#4C5D6E";
+      const un = m.unidade ? " " + esc(m.unidade) : "";
+      return `<tr><td style="padding:8px 10px;border-bottom:1px solid #E6ECF2">${esc(m.nome)}</td><td style="padding:8px 10px;border-bottom:1px solid #E6ECF2;text-align:right;color:#4C5D6E">${nBr(a.valor)}${un}</td><td style="padding:8px 10px;border-bottom:1px solid #E6ECF2;text-align:right"><b>${nBr(m.valor)}${un}</b></td><td style="padding:8px 10px;border-bottom:1px solid #E6ECF2;text-align:right;color:${cor};white-space:nowrap"><b>${dif === 0 ? "=" : (dif > 0 ? "▲ +" : "▼ −") + nBr(Math.abs(dif))}</b></td></tr>`;
+    });
+    const bloco = (titulo: string, itens: string[], cor: string) => itens.length
+      ? `<h3 style="margin:22px 0 6px;font-size:16px;color:${cor}">${titulo}</h3><ul style="margin:0;padding-left:20px">${itens.map((i) => `<li style="margin:4px 0">${esc(i)}</li>`).join("")}</ul>` : "";
+    const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:600px;margin:0 auto;color:#0F2236;font-size:15px;line-height:1.45">
+<h2 style="margin:0 0 4px;color:#0E7C86">FitMass · ${dBr(diaDe(atual))}</h2>
+<p style="margin:0 0 14px;color:#4C5D6E">Comparado com a medição de ${dBr(diaDe(anterior))}</p>
+${analise.resumo ? `<p style="margin:0 0 14px;font-size:16px"><b>${esc(analise.resumo)}</b></p>` : ""}
+<table style="border-collapse:collapse;width:100%;font-size:14px"><tr style="background:#DDF3F4"><th style="padding:8px 10px;text-align:left">Medida</th><th style="padding:8px 10px;text-align:right">${dBr(diaDe(anterior))}</th><th style="padding:8px 10px;text-align:right">${dBr(diaDe(atual))}</th><th style="padding:8px 10px;text-align:right">Diferença</th></tr>${linhas.join("")}</table>
+${bloco("O que melhorou", analise.melhorou, "#1B7F4B")}${bloco("Atenção", analise.atencao, "#B42318")}${bloco("O que melhorar até a próxima", analise.sugestoes, "#0B4F80")}
+<p style="margin:24px 0 0"><a href="${APP_URL}" style="background:#0E7C86;color:#fff;text-decoration:none;padding:10px 18px;border-radius:10px;font-weight:700">Abrir o Saúde Repositório</a></p>
+<p style="margin:18px 0 0;color:#4C5D6E;font-size:12px">Comparação e sugestões gerais feitas por inteligência artificial a partir dos seus números. Não substituem a avaliação do seu médico, nutricionista ou educador físico.</p></div>`;
+    const r = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${RESEND_KEY}` },
+      body: JSON.stringify({ from: "Saúde Repositório <nao-responda@mail.evoque.global>", to: [para], subject: `FitMass de ${dBr(diaDe(atual))}: comparação com ${dBr(diaDe(anterior))}`, html }),
+    });
+    if (!r.ok) throw new Error(`resend ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    await admin.from("saude_documentos").update({ fitmass_email_em: new Date().toISOString(), fitmass_analise: JSON.stringify(analise) }).eq("id", atual.id);
+    return "enviado";
+  } catch (e) {
+    if (!forcar) await admin.from("saude_documentos").update({ fitmass_email_em: null }).eq("id", atual.id);
+    throw e;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -286,12 +422,6 @@ Regras:
 - itens: cada produto comprado; nome curto e legível (ex.: "Losartana 50 mg 30 comp."); qtd = quantidade; valor = valor total do item já com desconto.
 - Deixe "", 0 ou [] o que não conseguir ler com segurança. Não invente nada.`;
 
-const num = (v: unknown) => {
-  let t = String(v ?? "").replace(/[^0-9.,-]/g, "");
-  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
-  const n = typeof v === "number" ? v : parseFloat(t);
-  return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
-};
 
 async function lerNota(admin: SupabaseClient, userId: string, id: string) {
   const { data: nt } = await admin.from("saude_notas").select("*").eq("id", id).eq("user_id", userId).maybeSingle();
@@ -492,6 +622,7 @@ Deno.serve(async (req) => {
     if (body.action === "ler_remedio" && typeof body.path === "string") return await lerRemedio(admin, userId, body.path);
     if (body.action === "remedio_drive" && id) return json({ ok: true, status: await remedioParaDrive(admin, userId, id, drive) });
     if (body.action === "anexo" && id) return json({ ok: true, status: await anexoParaDrive(admin, userId, id, drive) });
+    if (body.action === "fitmass_email") return json({ ok: true, status: await fitmassEmail(admin, userId, (body as { forcar?: boolean }).forcar === true) });
     if (body.action === "pendentes") {
       const { data } = await admin.from("saude_documentos").select("id").eq("user_id", userId).eq("confirmado", true)
         .not("original_path", "is", null).is("drive_file_id", null).limit(10);

@@ -212,3 +212,29 @@ nav.tabs .in { max-width: 480px; margin: 0 auto; display: flex; }
 .ordem .chip { min-height: 40px; padding: 0 14px; font-size: 14px; }
 
 .aviso-versao { position: fixed; left: 50%; transform: translateX(-50%); top: calc(10px + env(safe-area-inset-top, 0px)); z-index: 40; display: inline-flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 22px; border: 0; border-radius: 999px; background: var(--strong); color: var(--on-strong); font-size: 16px; font-weight: 800; box-shadow: 0 6px 24px rgba(0,0,0,.22); white-space: nowrap; cursor: pointer; }
+
+/* ---- nota da farmácia pelo QR code ---- */
+.dois { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.dois .drop { padding: 18px 10px; font-size: 16px; }
+.item.passos { display: flex; flex-direction: column; gap: 10px; }
+.passos p { margin: 0; color: var(--muted); line-height: 1.45; }
+.passos ol { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; line-height: 1.45; }
+.linha-h { display: flex; align-items: center; justify-content: space-between; }
+.chave { display: block; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--line) 35%, transparent); font-size: 14px; word-break: break-all; user-select: all; -webkit-user-select: all; }
+
+/* FitMass: atalho na tela de Exames, quadro de comparação e lista de medidas */
+:root { --ok: #1B7F4B; --ruim: #B42318; }
+@media (prefers-color-scheme: dark) { :root { --ok: #6FD39A; --ruim: #FF9B8F; } }
+.fit-atalho { padding: 16px; }
+.fit-atalho .t1 { font-size: 20px; }
+.fit { background: var(--card); border-radius: 20px; padding: 6px 16px; box-shadow: var(--shadow); }
+.fit-h { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 10px 0 8px; font-size: 17px; }
+.fit-h span { font-size: 13px; font-weight: 600; color: var(--muted); }
+.fit-l { display: grid; grid-template-columns: minmax(0, 1fr) auto 74px; gap: 10px; align-items: baseline; padding: 11px 0; border-top: 1px solid var(--line); font-size: 16px; }
+.fit-l b { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.form .fit .fit-l { grid-template-columns: minmax(0, 1fr) auto; }
+.form .fit .fit-l:first-child { border-top: 0; }
+.fit-d { text-align: right; font-size: 14px; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fit-d.ok { color: var(--ok); } .fit-d.ruim { color: var(--ruim); }
+.fit-ul { margin: 0; padding: 0 0 10px 20px; display: grid; gap: 8px; font-size: 15px; }
+.fit-mail { display: flex; align-items: center; gap: 8px; margin: 0 4px; }

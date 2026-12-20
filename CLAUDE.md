@@ -20,3 +20,21 @@
 - Login: Google ou e-mail e senha (Supabase Auth do gerenciador-casa). Sem e-mail de recuperação (o Supabase do gerenciador não tem SMTP próprio): senha nova de outra conta é posta pelo Claude via Admin API; dentro do app, Resumo → "Criar ou trocar senha".
 - Não mexer em nada do gerenciador-casa que não comece com `saude`.
 - Tabela nova: na mesma migration, `grant select, insert, update, delete on public.<tabela> to authenticated, service_role;` (Supabase deixou de dar acesso automático a tabelas novas a partir de 30/10/2026). Novos apps também usam este projeto, cada um com seu prefixo (decisão do Fausto, 20/10).
+
+## Nota da farmácia pelo QR code (atalho do iPhone "Enviar ao Saúde") — mesmo método do Despesas e do Restaurantes
+- A Sefaz bloqueia servidores de nuvem: quem lê a página da NFC-e é o atalho **"Enviar ao Saúde"** no app Atalhos (cópia do "Enviar ao Despesas"):
+  escaneia o QR → "Obter conteúdo do URL" (GET, User-Agent de Safari) → texto → POST JSON `{k, u, t}` para `…/functions/v1/saude-nfce`.
+- Edge Function `saude-nfce` (sem JWT; `saude_funcoes.py` publica com `verify_jwt: False`): a chave `k` em `saude_chaves` identifica a pessoa; 20 notas/hora;
+  tira CPF; guarda o texto em `saude-inbox/<user>/<id>.txt` (vai ao Drive pelo "pendentes" do `saude-documento`, ou é apagado para quem não usa o Drive);
+  grava em `saude_notas` com `origem = 'qr'`, `qr_link`, `leitura = 'lendo'`, responde na hora e lê com o Claude em segundo plano (`EdgeRuntime.waitUntil`)
+  → `leitura = 'pronto'` (ou `'erro'`).
+- No app: Remédios → Notas farmácia → **Foto ou arquivo | QR code**. No iPhone, QR code abre o atalho e mostra "Esperando a nota…"; a lista recarrega a
+  cada 4 s enquanto espera ou há nota "lendo"; ao terminar, chama "pendentes" (Drive) e avisa "Nota da farmácia salva". Fora do iPhone, QR code abre a
+  tela "Nota pelo QR code" (endereço + chave para copiar, "Nova chave").
+- Scripts `saude_funcoes.py`/`saude_publicar.py` aceitam `~/mnt/evoque` (Claude) e `~/evoque` (Terminal do Mac).
+
+## FitMass (bioimpedância) — dez/2026
+- Exames → botão "FitMass" → tela `FitMass` (view `fitmass`). Cada arquivo é uma medição, lida e salva sozinha (`salvarVarios` com preset `fitmass`).
+- `saude_documentos.exame_tipo = 'fitmass'`, `medidas` (jsonb `[{chave, nome, valor, unidade}]`), `fitmass_email_em`, `fitmass_analise`.
+- Função `saude-documento`: `ler` usa `INSTRUCAO_FITMASS`; ação `fitmass_email` compara a medição mais recente com a anterior e manda o e-mail pelo Resend (`RESEND_API_KEY`), uma vez por medição.
+- SQL no banco: `python3 ~/mnt/evoque/.ferramentas/saude_sql.py "<sql>"`.

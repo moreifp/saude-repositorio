@@ -11,6 +11,8 @@ const P = {
   camera: <><path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z" /><circle cx="12" cy="13" r="4" /></>,
   upload: <><path d="M12 16V4M7 9l5-5 5 5" /><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" /></>,
   print: <><path d="M6 9V3h12v6" /><rect x="3" y="9" width="18" height="8" rx="1.5" /><path d="M6 14h12v7H6z" /></>,
+  qr: <><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z" /><path d="M7 7h.01M17 7h.01M7 17h.01" /><path d="M14 14h2v2h-2zM18 14h2M14 18h2M18 18h2v2" /></>,
+  copiar: <><path d="M9 9h10v12H9z" /><path d="M5 15V3h10" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
   back: <path d="M15 5l-7 7 7 7" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
@@ -24,6 +26,8 @@ const P = {
   baixar: <><path d="M12 4v11M7 10l5 5 5-5" /><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" /></>,
   atualizar: <><path d="M20 11a8 8 0 0 0-14.6-4.5L4 8" /><path d="M4 4v4h4" /><path d="M4 13a8 8 0 0 0 14.6 4.5L20 16" /><path d="M20 20v-4h-4" /></>,
   logout: <><path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4" /><path d="M10 17l-5-5 5-5M5 12h11" /></>,
+  fitmass: <><rect x="3.5" y="3.5" width="17" height="17" rx="4" /><path d="M7.5 11a4.5 4.5 0 0 1 9 0z" /><path d="M12 11l1.6-2.4" /><path d="M9 16.5h6" /></>,
+  mail: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3.5 7l8.5 6 8.5-6" /></>,
   lock: <><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>,
 };
 const Ic = ({ n, s = 28, w = 2 }) => (
@@ -36,6 +40,22 @@ const Google = () => (
 /* ---------------- utilidades ---------------- */
 const pad = (n) => String(n).padStart(2, "0");
 const hoje = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+/* ---------- nota da farmácia pelo QR code (atalho do iPhone "Enviar ao Saúde") ---------- */
+const ATALHO = "Enviar ao Saúde";
+const ATALHO_URL = `shortcuts://run-shortcut?name=${encodeURIComponent(ATALHO)}`;
+const NFCE_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/saude-nfce`;
+const ehIphone = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const novaChave = () => { const b = new Uint8Array(24); crypto.getRandomValues(b); return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+async function chaveEnvio(userId, trocar = false) {
+  if (!trocar) {
+    const { data } = await supabase.from("saude_chaves").select("key").eq("user_id", userId).maybeSingle();
+    if (data?.key) return data.key;
+  }
+  const key = novaChave();
+  const { error } = await supabase.from("saude_chaves").upsert({ user_id: userId, key });
+  if (error) throw error;
+  return key;
+}
 const fmtData = (iso) => (/^\d{4}-\d{2}-\d{2}/.test(iso || "") ? iso.slice(0, 10).split("-").reverse().join("/") : "");
 const TIPO = { receita: "Receita", pedido: "Pedido de exame", exame: "Exame" };
 const HORARIOS = ["Manhã", "Tarde", "Noite", "Antes de dormir", "12 em 12 h", "8 em 8 h", "Se tiver dor"];
@@ -44,6 +64,13 @@ const semTitulo = (n) => (n || "").replace(/^\s*(dra?\.?|doutora?)\s+/i, "").tri
 const mesmoMedico = (a, b) => semTitulo(a).toLowerCase() === semTitulo(b).toLowerCase() && semTitulo(a) !== "";
 // Especialidade já usada para o mesmo médico (preenche sozinho nas próximas receitas).
 const espDoMedico = (docs, medico) => (docs.find((d) => d.especialidade && mesmoMedico(d.medico, medico)) || {}).especialidade || "";
+/* ---------- FitMass (bioimpedância: massa muscular, gordura etc.) ---------- */
+const ehFit = (d) => d.categoria === "exame" && d.exame_tipo === "fitmass";
+const FIT_PRINCIPAIS = [["peso", "Peso"], ["massa_muscular", "Músculo"], ["massa_gordura", "Gordura"], ["percentual_gordura", "% de gordura"], ["gordura_visceral", "Gordura visceral"], ["imc", "IMC"]];
+const FIT_BOM = { massa_muscular: 1, massa_magra: 1, massa_gordura: -1, percentual_gordura: -1, gordura_visceral: -1 }; // 1 = subir é bom; -1 = descer é bom
+const fitMedida = (d, k) => (Array.isArray(d?.medidas) ? d.medidas : []).find((m) => m.chave === k);
+const fitNum = (v) => Number(v).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+const fitValor = (m) => `${fitNum(m.valor)}${m.unidade ? (m.unidade === "%" ? "%" : ` ${m.unidade}`) : ""}`;
 const MINI = 1200; // lado maior da miniatura guardada no app (dá para ler letra pequena)
 const porData = (a, b) => (b.data || "").localeCompare(a.data || "") || (b.created_at || "").localeCompare(a.created_at || "");
 
@@ -71,6 +98,21 @@ async function capaDoPdf(file, max) {
   await page.render({ canvasContext: ctx, viewport: vp }).promise;
   return await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("blob"))), "image/jpeg", 0.85));
 }
+// Várias fotos (receita de 3 páginas, por exemplo) viram UM PDF, uma página por foto.
+// Assim o documento continua sendo um só: uma leitura, um original no Drive.
+async function fotosParaPdf(files) {
+  const { PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  for (const f of files) {
+    const jpeg = await paraJpeg(f, 2000);
+    const img = await pdf.embedJpg(new Uint8Array(await jpeg.arrayBuffer()));
+    const page = pdf.addPage([img.width, img.height]);
+    page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+  }
+  const bytes = await pdf.save();
+  return new File([bytes], `documento-${files.length}-paginas.pdf`, { type: "application/pdf" });
+}
+const ehImgFile = (file) => (file.type || "").startsWith("image/") || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name || "");
 const extDe = (file) => {
   const m = /\.([a-z0-9]{2,5})$/i.exec(file.name || "");
   if (m) return m[1].toLowerCase();
@@ -238,6 +280,35 @@ function Principal({ user }) {
     })();
   }, [carregar]);
 
+  // Nota da farmácia pelo QR code: o atalho "Enviar ao Saúde" manda a nota para a função saude-nfce,
+  // que grava a nota como "lendo" e lê em segundo plano. Enquanto espera (ou enquanto há nota "lendo"),
+  // o app recarrega a lista a cada 4 s; quando a leitura termina, manda o original ao Drive ("pendentes").
+  const [esperandoQr, setEsperandoQr] = useState(0); // quando abriu o atalho (0 = não está esperando)
+  const lendoAntes = useRef(0);
+  useEffect(() => {
+    const lendo = dados.notas.filter((n) => n.leitura === "lendo").length;
+    if (lendoAntes.current > lendo) { // uma leitura terminou
+      supabase.functions.invoke("saude-documento", { body: { action: "pendentes" } }).then(() => carregar()).catch(() => {});
+      if (esperandoQr) { setEsperandoQr(0); toast("Nota da farmácia salva"); }
+    }
+    lendoAntes.current = lendo;
+    const ativo = esperandoQr !== 0 && Date.now() - esperandoQr < 4 * 60_000;
+    if (!ativo && !lendo) return;
+    const t = setInterval(() => { if (document.visibilityState !== "hidden") carregar(); }, 4000);
+    return () => clearInterval(t);
+  }, [dados.notas, esperandoQr, carregar, toast]);
+  useEffect(() => {
+    const volta = () => { if (document.visibilityState === "visible") carregar(); };
+    document.addEventListener("visibilitychange", volta); window.addEventListener("focus", volta);
+    return () => { document.removeEventListener("visibilitychange", volta); window.removeEventListener("focus", volta); };
+  }, [carregar]);
+  const lerQr = () => {
+    if (!ehIphone()) { ir("atalhoqr"); return; }
+    setEsperandoQr(Date.now());
+    toast("Escaneie o QR code da nota");
+    window.location.href = ATALHO_URL;
+  };
+
   // Miniaturas privadas: URL assinada por 12 horas. Renova sozinho quando o app volta à tela
   // depois de 6 h (o iPhone deixa o app aberto por dias) e quando uma imagem falha.
   const assinadoEm = useRef(0);
@@ -282,13 +353,16 @@ function Principal({ user }) {
   function receber(lista, preset) {
     const arr = [...(lista || [])];
     if (preset === "nota") return enviarNotas(arr);
+    if (preset === "fitmass") return arr.length ? salvarVarios(arr, preset) : undefined; // cada arquivo é uma medição: lê e salva sozinho
     if (arr.length === 1) return comecar(arr[0], preset);
+    // Várias fotos = páginas de UM documento (receita de 3 páginas). Vários PDFs = vários documentos.
+    if (arr.length > 1 && arr.length <= 20 && arr.every(ehImgFile)) return comecar(arr, preset);
     if (arr.length > 1) salvarVarios(arr, preset);
   }
 
   async function salvarVarios(arquivos, preset) {
     const itens = arquivos.map((file) => ({ id: crypto.randomUUID(), nome: (file.name || "Arquivo").replace(/\.[a-z0-9]{2,5}$/i, ""), status: "fila", titulo: "", previewUrl: "" }));
-    setLote({ itens, destino: preset === "exame" ? "exames" : "receitas" });
+    setLote({ itens, destino: preset === "fitmass" ? "fitmass" : preset === "exame" ? "exames" : "receitas" });
     if (view !== "lote") setPrev(view); setView("lote"); setDetalhe(null); window.scrollTo(0, 0);
     const muda = (id, m) => setLote((l) => l && { ...l, itens: l.itens.map((x) => (x.id === id ? { ...x, ...m } : x)) });
     const um = async (file, it) => {
@@ -310,14 +384,15 @@ function Principal({ user }) {
         const up2 = await supabase.storage.from("saude-inbox").upload(paths.original_path, file, { contentType: ehPdf ? "application/pdf" : (file.type || "image/jpeg") });
         const up3 = leitura ? await supabase.storage.from("saude-inbox").upload(paths.leitura_path, leitura, { contentType: "image/jpeg" }) : { error: null };
         if (up1.error || up2.error || up3.error) throw new Error("upload");
-        const cat0 = preset === "exame" ? "exame" : "receita";
-        const ins = await supabase.from("saude_documentos").insert({ id, categoria: cat0, arquivo_tipo: ehPdf ? "pdf" : "img", arquivo_mime: ehPdf ? "application/pdf" : (file.type || "image/jpeg"), ...paths, leitura: "lendo" });
+        const fit = preset === "fitmass";
+        const cat0 = preset === "exame" || fit ? "exame" : "receita";
+        const ins = await supabase.from("saude_documentos").insert({ id, categoria: cat0, ...(fit ? { exame_tipo: "fitmass", exame_nome: "FitMass" } : {}), arquivo_tipo: ehPdf ? "pdf" : "img", arquivo_mime: ehPdf ? "application/pdf" : (file.type || "image/jpeg"), ...paths, leitura: "lendo" });
         if (ins.error) throw new Error("insert");
         muda(id, { status: "lendo" });
         const { data, error } = await supabase.functions.invoke("saude-documento", { body: { action: "ler", id } });
         const lido = !error && data?.ok ? data.documento : null;
         const esp = lido && lido.categoria !== "exame" && !lido.especialidade ? espDoMedico(dados.docs, lido.medico) : "";
-        const up = await supabase.from("saude_documentos").update({ confirmado: true, ...(esp ? { especialidade: esp } : {}), ...(lido ? {} : { exame_nome: cat0 === "exame" ? it.nome : "" }) }).eq("id", id);
+        const up = await supabase.from("saude_documentos").update({ confirmado: true, ...(esp ? { especialidade: esp } : {}), ...(lido ? {} : { exame_nome: fit ? "FitMass" : cat0 === "exame" ? it.nome : "" }) }).eq("id", id);
         if (up.error) throw new Error("salvar");
         const rem = lido && lido.categoria === "receita" ? (lido.remedios || []).filter((m) => m.nome) : [];
         if (rem.length) await supabase.from("saude_remedios").insert(rem.map((m) => ({ nome: m.nome, dose: m.dose, horario: m.horario, inicio: lido.data || hoje(), documento_id: id })));
@@ -333,7 +408,14 @@ function Principal({ user }) {
     let i = 0;
     const trabalhador = async () => { while (i < arquivos.length) { const k = i++; await um(arquivos[k], itens[k]); } };
     await Promise.all([trabalhador(), trabalhador(), trabalhador()]);
-    carregar();
+    await carregar();
+    fitmassEmail();
+  }
+
+  // FitMass novo: a função compara a medição mais recente com a anterior e manda o e-mail (só uma vez por medição).
+  function fitmassEmail() {
+    supabase.functions.invoke("saude-documento", { body: { action: "fitmass_email" } })
+      .then(({ data }) => { if (data?.status === "enviado") { toast("Comparação do FitMass enviada por e-mail"); carregar(); } }).catch(() => {});
   }
 
   // Notas fiscais da farmácia: envia, lê e salva sozinho (uma de cada vez).
@@ -385,20 +467,23 @@ function Principal({ user }) {
     setLote(null); setFiltro((x) => ({ ...x, rec: "todos", exa: "todos" })); ir(destino); carregar();
   }
 
-  async function comecar(file, preset) {
-    if (!file) return;
-    const ehPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
-    const ehImg = (file.type || "").startsWith("image/") || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name || "");
+  async function comecar(entrada, preset) {
+    if (!entrada) return;
+    const paginas = Array.isArray(entrada) ? entrada : null; // várias fotos → um PDF
+    let file = paginas ? null : entrada;
+    const ehPdf = paginas ? true : file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
+    const ehImg = paginas ? true : ehImgFile(file);
     if (!ehPdf && !ehImg) { toast("Envie uma foto ou um PDF."); return; }
-    if (file.size > 30 * 1024 * 1024) { toast("Arquivo grande demais (máximo 30 MB)."); return; }
+    if ((paginas || [file]).some((f) => f.size > 30 * 1024 * 1024)) { toast("Arquivo grande demais (máximo 30 MB)."); return; }
     const id = crypto.randomUUID();
-    const n = { id, ehPdf, previewUrl: "", status: "preparando", erro: "", salvando: false,
+    const n = { id, ehPdf, paginas: paginas ? paginas.length : 1, previewUrl: "", status: "preparando", erro: "", salvando: false,
       form: { categoria: preset === "exame" ? "exame" : "receita", medico: "", crm: "", especialidade: "", data: "", exame_nome: "", local: "", exame_tipo: "lab" },
       remedios: [], pedidos: [], paths: {}, file: !ehPdf && !usaDrive(user.email) ? file : null, noIphone: false };
     setNovo(n); if (view !== "novo") setPrev(view); setView("novo"); setDetalhe(null); window.scrollTo(0, 0);
     try {
       const uid = user.id;
-      const miniatura = ehPdf ? await capaDoPdf(file, MINI) : await paraJpeg(file, MINI, 0.8);
+      if (paginas) file = await fotosParaPdf(paginas);
+      const miniatura = paginas ? await paraJpeg(paginas[0], MINI, 0.8) : ehPdf ? await capaDoPdf(file, MINI) : await paraJpeg(file, MINI, 0.8);
       const leitura = ehPdf ? null : await paraJpeg(file, 2000);
       const original = file;
       const ext = ehPdf ? "pdf" : extDe(file);
@@ -443,7 +528,8 @@ function Principal({ user }) {
     if (n.previewUrl) URL.revokeObjectURL(n.previewUrl);
     setNovo(null);
     setFiltro((x) => ({ ...x, rec: "todos", exa: "todos" }));
-    setView(f.categoria === "exame" ? "exames" : "receitas");
+    setView(f.categoria === "exame" ? (f.exame_tipo === "fitmass" ? "fitmass" : "exames") : "receitas");
+    if (f.categoria === "exame" && f.exame_tipo === "fitmass") setTimeout(fitmassEmail, 500);
     toast(add.length ? `Salvo. ${add.length} remédio${add.length > 1 ? "s" : ""} na sua lista.` : "Salvo");
     carregar();
   }
@@ -470,7 +556,7 @@ function Principal({ user }) {
     const enter = (e) => { if (tem(e)) { depth++; document.body.classList.add("dragging"); } };
     const leave = () => { depth = Math.max(0, depth - 1); if (!depth) document.body.classList.remove("dragging"); };
     const over = (e) => { if (tem(e)) e.preventDefault(); };
-    const drop = (e) => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); depth = 0; document.body.classList.remove("dragging"); receber(e.dataTransfer.files, view === "remedios" && filtro.med === "notas" ? "nota" : view === "exames" ? "exame" : "auto"); };
+    const drop = (e) => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); depth = 0; document.body.classList.remove("dragging"); receber(e.dataTransfer.files, view === "remedios" && filtro.med === "notas" ? "nota" : view === "fitmass" ? "fitmass" : view === "exames" ? "exame" : "auto"); };
     document.addEventListener("dragenter", enter); document.addEventListener("dragleave", leave);
     document.addEventListener("dragover", over); document.addEventListener("drop", drop);
     return () => { document.removeEventListener("dragenter", enter); document.removeEventListener("dragleave", leave); document.removeEventListener("dragover", over); document.removeEventListener("drop", drop); };
@@ -480,7 +566,7 @@ function Principal({ user }) {
   const parar = async (r) => { await supabase.from("saude_remedios").update({ ativo: false, parou_em: hoje() }).eq("id", r.id); toast("Movido para “Já usei”"); carregar(); };
   const voltar = async (r) => { await supabase.from("saude_remedios").update({ ativo: true, parou_em: null }).eq("id", r.id); toast("De volta para “Em uso”"); carregar(); };
 
-  const ctx = { user, dados, urls, filtro, setFiltro, ir, escolher, toast, carregar, setDetalhe, setFolha, parar, voltar, apagarDoc };
+  const ctx = { user, dados, urls, filtro, setFiltro, ir, escolher, toast, carregar, setDetalhe, setFolha, parar, voltar, apagarDoc, lerQr, esperandoQr };
 
   let tela;
   if (view === "lote") tela = <Lote lote={lote} fechar={fecharLote} abrir={async (id) => { await carregar(); (lote?.itens || []).forEach((x) => x.previewUrl && URL.revokeObjectURL(x.previewUrl)); setLote(null); setView(lote?.destino || "exames"); setDetalhe(id); }} />;
@@ -489,7 +575,9 @@ function Principal({ user }) {
   else if (view === "receitas") tela = <Receitas {...ctx} />;
   else if (view === "remedios") tela = <Remedios {...ctx} />;
   else if (view === "exames") tela = <Exames {...ctx} />;
+  else if (view === "fitmass") tela = <FitMass {...ctx} />;
   else if (view === "historico") tela = <Historico {...ctx} />;
+  else if (view === "atalhoqr") tela = <AtalhoQr user={user} ir={ir} toast={toast} />;
   else if (view === "resumo") tela = <Resumo {...ctx} voltarPara={prev === "resumo" ? "home" : prev} />;
   else tela = <Home {...ctx} />;
 
@@ -507,6 +595,39 @@ function Principal({ user }) {
 }
 
 /* ---------------- componentes ---------------- */
+/** Tela "Nota pelo QR code": endereço e chave para montar o atalho "Enviar ao Saúde" no app Atalhos. */
+function AtalhoQr({ user, ir, toast }) {
+  const [chave, setChave] = useState("");
+  const [armado, setArmado] = useState(false);
+  useEffect(() => { chaveEnvio(user.id).then(setChave).catch(() => toast("Não consegui criar a chave")); }, [user.id, toast]);
+  useEffect(() => { if (!armado) return; const t = setTimeout(() => setArmado(false), 4000); return () => clearTimeout(t); }, [armado]);
+  const copiar = async (txt, nome) => { try { await navigator.clipboard.writeText(txt); toast(`${nome} copiado`); } catch (e) { toast("Não consegui copiar"); } };
+  const trocar = async () => { if (!armado) { setArmado(true); return; } try { setChave(await chaveEnvio(user.id, true)); setArmado(false); toast("Nova chave criada"); } catch (e) { toast("Não consegui trocar a chave"); } };
+  return (
+    <div className="wrap s-med">
+      <Cab titulo="Nota pelo QR code" ir={ir} voltarPara="remedios" />
+      <div className="item passos">
+        <p>A Sefaz só abre a nota no celular. O atalho <b>"{ATALHO}"</b> do app Atalhos lê o QR code, pega a nota e manda para cá.</p>
+        <ol>
+          <li>No app <b>Atalhos</b>, duplique o atalho <b>"Enviar ao Despesas"</b> e renomeie para <b>"{ATALHO}"</b>.</li>
+          <li>Na ação <b>"Obter conteúdo do URL"</b> que envia a nota (POST), troque o endereço e a chave <b>k</b> pelos de baixo.</li>
+          <li>Volte aqui e toque em <b>QR code</b>.</li>
+        </ol>
+      </div>
+      <div className="item passos">
+        <div className="linha-h"><b>Endereço</b><button type="button" className="mini" onClick={() => copiar(NFCE_URL, "Endereço")}><Ic n="copiar" s={18} w={2.2} /> Copiar</button></div>
+        <code className="chave">{NFCE_URL}</code>
+      </div>
+      <div className="item passos">
+        <div className="linha-h"><b>Chave (k)</b><button type="button" className="mini" onClick={() => copiar(chave, "Chave")} disabled={!chave}><Ic n="copiar" s={18} w={2.2} /> Copiar</button></div>
+        <code className="chave">{chave || "…"}</code>
+      </div>
+      <a className="ghost" href={ATALHO_URL}><Ic n="qr" s={22} /> Testar o atalho</a>
+      <button className={"ghost danger" + (armado ? " armed" : "")} onClick={trocar}>{armado ? "Tocar de novo para confirmar" : "Nova chave"}</button>
+    </div>
+  );
+}
+
 function Cab({ titulo, ir, voltarPara = "home", direita, onVoltar, fechar }) {
   return (
     <header className="hdr">
@@ -528,12 +649,15 @@ function Miniatura({ doc, urls, icon }) {
 }
 function DocItem({ d, urls, abrir, anexos }) {
   const ex = d.categoria === "exame";
+  const fit = ehFit(d);
+  const fitResumo = fit ? [["massa_muscular", "Músculo"], ["percentual_gordura", "Gordura"]].map(([k, l]) => { const m = fitMedida(d, k); return m ? `${l} ${fitValor(m)}` : ""; }).filter(Boolean).join(" · ") : "";
   return (
     <button className={`item ${ex || d.categoria === "pedido" ? "s-exa" : "s-rec"}`} onClick={() => abrir(d.id)}>
-      <Miniatura doc={d} urls={urls} icon={ex ? "flask" : "doc"} />
+      <Miniatura doc={d} urls={urls} icon={fit ? "fitmass" : ex ? "flask" : "doc"} />
       <div className="body">
-        <span className="badge">{ex ? (d.exame_tipo === "img" ? "Imagem" : "Laboratório") : TIPO[d.categoria]}</span>
+        <span className="badge">{ex ? (fit ? "FitMass" : d.exame_tipo === "img" ? "Imagem" : "Laboratório") : TIPO[d.categoria]}</span>
         <span className="t1">{ex ? (d.exame_nome || "Exame") : (d.medico || "Médico não informado")}</span>
+        {fitResumo && <span className="t2">{fitResumo}</span>}
         {ex ? (d.local && <span className="t2">{d.local}</span>) : ((d.especialidade || d.crm) && <span className="t2">{[d.especialidade, d.crm && `CRM ${d.crm}`].filter(Boolean).join(" · ")}</span>)}
         <span className="t2"><b>{fmtData(d.data) || "Sem data"}</b></span>
       </div>
@@ -544,7 +668,7 @@ function DocItem({ d, urls, abrir, anexos }) {
 }
 function Abas({ view, ir }) {
   const t = (v, icon, label, cls) => (
-    <button key={v} className={`tab ${cls}`} onClick={() => ir(v)} aria-current={view === v ? "page" : undefined}><Ic n={icon} s={28} />{label}</button>
+    <button key={v} className={`tab ${cls}`} onClick={() => ir(v)} aria-current={view === v || (v === "exames" && view === "fitmass") ? "page" : undefined}><Ic n={icon} s={28} />{label}</button>
   );
   return <nav className="tabs no-print" aria-label="Seções"><div className="in">
     {t("home", "home", "Início", "s-rec")}{t("receitas", "doc", "Receitas", "s-rec")}{t("remedios", "pill", "Remédios", "s-med")}{t("exames", "flask", "Exames", "s-exa")}{t("historico", "heart", "Histórico", "s-his")}
@@ -608,7 +732,7 @@ function Receitas({ dados, urls, filtro, setFiltro, ir, escolher, setDetalhe }) 
       {!dados.ok ? <p className="loading">Carregando…</p> : lista.length
         ? (ord === "data" ? <div className="list">{lista.map(item)}</div>
           : grupos.map((g) => <section key={g.k} style={{ display: "grid", gap: 10 }}><h2>{g.k} · {g.itens.length}</h2><div className="list">{g.itens.map(item)}</div></section>))
-        : <Vazio icon="doc" titulo="Nenhum documento" texto="Tire uma foto da receita ou do pedido. O app preenche médico, CRM e data.">
+        : <Vazio icon="doc" titulo="Nenhum documento" texto="Tire uma foto da receita ou do pedido (várias fotos = várias páginas). O app preenche médico, CRM e data.">
             <button className="primary" onClick={() => escolher("auto")}><Ic n="camera" s={24} /> Adicionar</button>
           </Vazio>}
     </div>
@@ -622,6 +746,11 @@ function Exames({ dados, urls, filtro, setFiltro, ir, escolher, setDetalhe }) {
     <div className="wrap s-exa">
       <Cab titulo="Exames" ir={ir} />
       <button className="drop" onClick={() => escolher("exame")}><Ic n="upload" s={30} /> Adicionar PDF ou foto do exame</button>
+      <button className="item fit-atalho" onClick={() => ir("fitmass")}>
+        <span className="ico"><Ic n="fitmass" s={36} /></span>
+        <span className="body"><span className="t1">FitMass</span><span className="t2">Músculo e gordura</span></span>
+        <span className="count">{dados.docs.filter(ehFit).length}</span>
+      </button>
       <Chips k="exa" filtro={filtro} setFiltro={setFiltro} opcoes={[["todos", "Todos"], ["lab", "Laboratório"], ["img", "Imagem"]]} />
       {!dados.ok ? <p className="loading">Carregando…</p> : lista.length
         ? <div className="list">{lista.map((d) => <DocItem key={d.id} d={d} urls={urls} abrir={setDetalhe} />)}</div>
@@ -630,13 +759,62 @@ function Exames({ dados, urls, filtro, setFiltro, ir, escolher, setDetalhe }) {
   );
 }
 
+function FitMass({ dados, urls, ir, escolher, setDetalhe }) {
+  const lista = dados.docs.filter(ehFit).sort(porData);
+  const [a, b] = lista; // a = mais recente, b = anterior
+  const linhas = a ? FIT_PRINCIPAIS.map(([k, nome]) => {
+    const m = fitMedida(a, k); if (!m) return null;
+    const ant = b && fitMedida(b, k);
+    const dif = ant ? Math.round((m.valor - ant.valor) * 10) / 10 : null;
+    const cls = !dif || !FIT_BOM[k] ? "" : dif * FIT_BOM[k] > 0 ? "ok" : "ruim";
+    return { k, nome, m, dif, cls };
+  }).filter(Boolean) : [];
+  let an = null; try { an = a?.fitmass_analise ? JSON.parse(a.fitmass_analise) : null; } catch { an = null; }
+  return (
+    <div className="wrap s-exa">
+      <Cab titulo="FitMass" ir={ir} voltarPara="exames" />
+      <button className="drop" onClick={() => escolher("fitmass")}><Ic n="fitmass" s={32} /> Adicionar FitMass</button>
+      {!dados.ok ? <p className="loading">Carregando…</p> : !lista.length
+        ? <Vazio icon="fitmass" titulo="Nenhum FitMass" texto="Envie a foto ou o PDF da medição. O app lê músculo, gordura e o resto, e compara com a anterior." />
+        : <>
+          {linhas.length > 0 && <div className="fit">
+            <div className="fit-h"><b>{fmtData(a.data) || "Sem data"}</b>{b && <span>antes: {fmtData(b.data) || "sem data"}</span>}</div>
+            {linhas.map((l) => (
+              <div key={l.k} className="fit-l">
+                <span>{l.nome}</span>
+                <b>{fitValor(l.m)}</b>
+                <span className={`fit-d ${l.cls}`}>{l.dif == null ? "" : l.dif === 0 ? "=" : `${l.dif > 0 ? "▲" : "▼"} ${fitNum(Math.abs(l.dif))}`}</span>
+              </div>))}
+          </div>}
+          {an && (an.sugestoes || []).length > 0 && <div className="fit">
+            <div className="fit-h"><b>O que melhorar</b></div>
+            <ul className="fit-ul">{an.sugestoes.map((x, i) => <li key={i}>{x}</li>)}</ul>
+          </div>}
+          {a.fitmass_email_em && <p className="t2 fit-mail"><Ic n="mail" s={18} /> Comparação enviada por e-mail em {fmtData(a.fitmass_email_em)}</p>}
+          <h2>Medições · {lista.length}</h2>
+          <div className="list">{lista.map((d) => <DocItem key={d.id} d={d} urls={urls} abrir={setDetalhe} />)}</div>
+        </>}
+    </div>
+  );
+}
+
 const reais = (v) => (v == null || v === "" ? "" : `R$ ${Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-function Notas({ dados, urls, setFolha, escolher }) {
+function Notas({ dados, urls, setFolha, escolher, lerQr, esperandoQr }) {
   const ano = String(new Date().getFullYear());
   const doAno = dados.notas.filter((n) => (n.data || "").startsWith(ano));
   const total = doAno.reduce((a, n) => a + (Number(n.valor_total) || 0), 0);
   return <>
-    <button className="drop s-med" style={{ background: "var(--cb)", color: "var(--c)", borderColor: "color-mix(in srgb, var(--c) 55%, transparent)" }} onClick={() => escolher("nota")}><Ic n="nf" s={30} /> Foto ou arquivo da nota</button>
+    <div className="dois">
+      <button className="drop s-med" style={{ background: "var(--cb)", color: "var(--c)", borderColor: "color-mix(in srgb, var(--c) 55%, transparent)" }} onClick={() => escolher("nota")}><Ic n="nf" s={30} /> Foto ou arquivo</button>
+      <button className="drop s-med" style={{ background: "var(--cb)", color: "var(--c)", borderColor: "color-mix(in srgb, var(--c) 55%, transparent)" }} onClick={lerQr}><Ic n="qr" s={30} /> QR code</button>
+    </div>
+    {esperandoQr > 0 && !dados.notas.some((n) => n.leitura === "lendo") && (
+      <div className="item s-med" style={{ alignItems: "center" }}>
+        <span className="spin" />
+        <div className="body"><span className="t1">Esperando a nota…</span><span className="t2">O atalho "{ATALHO}" lê o QR code e manda a nota para cá.</span></div>
+        <a className="mini" href={ATALHO_URL} style={{ display: "flex", alignItems: "center" }}>De novo</a>
+      </div>
+    )}
     {doAno.length > 0 && <p className="t2" style={{ margin: "4px 4px 0" }}>Em {ano}: <b>{reais(total)}</b> em {doAno.length} nota{doAno.length > 1 ? "s" : ""}</p>}
     {!dados.ok ? <p className="loading">Carregando…</p> : dados.notas.length ? (
       <div className="list">{dados.notas.map((n) => (
@@ -655,7 +833,7 @@ function Notas({ dados, urls, setFolha, escolher }) {
   </>;
 }
 
-function Remedios({ dados, urls, filtro, setFiltro, ir, setFolha, parar, voltar, escolher }) {
+function Remedios({ dados, urls, filtro, setFiltro, ir, setFolha, parar, voltar, escolher, lerQr, esperandoQr }) {
   const uso = filtro.med === "uso";
   const notas = filtro.med === "notas";
   const lista = dados.remedios.filter((r) => r.ativo === uso);
@@ -663,7 +841,7 @@ function Remedios({ dados, urls, filtro, setFiltro, ir, setFolha, parar, voltar,
     <div className="wrap s-med">
       <Cab titulo="Remédios" ir={ir} direita={<button className="iconbtn prim" onClick={() => (notas ? escolher("nota") : setFolha({ k: "remedio" }))} aria-label={notas ? "Adicionar nota da farmácia" : "Adicionar remédio"}><Ic n="plus" s={30} w={2.4} /></button>} />
       <Chips k="med" filtro={filtro} setFiltro={setFiltro} opcoes={[["uso", "Em uso"], ["antes", "Já usei"], ["notas", "Notas farmácia"]]} />
-      {notas ? <Notas dados={dados} urls={urls} setFolha={setFolha} escolher={escolher} /> : !dados.ok ? <p className="loading">Carregando…</p> : lista.length ? (
+      {notas ? <Notas dados={dados} urls={urls} setFolha={setFolha} escolher={escolher} lerQr={lerQr} esperandoQr={esperandoQr} /> : !dados.ok ? <p className="loading">Carregando…</p> : lista.length ? (
         <div className="list">{lista.map((r) => (
           <div key={r.id} className="item s-med">
             {r.foto_miniatura_path && urls[r.foto_miniatura_path]
@@ -733,9 +911,10 @@ function Novo({ n, setN, salvar, cancelar, escolher, toast }) {
   );
   const seg = (k, v, l) => <button key={v} aria-pressed={f[k] === v} onClick={() => set(k, v)}>{l}</button>;
   let st = null;
-  if (n.status === "preparando" || n.status === "enviando") st = <span className="pill"><span className="spin" /> Enviando…</span>;
+  const pags = n.paginas > 1 ? ` (${n.paginas} páginas)` : "";
+  if (n.status === "preparando" || n.status === "enviando") st = <span className="pill"><span className="spin" /> {n.paginas > 1 ? `Juntando ${n.paginas} páginas…` : "Enviando…"}</span>;
   else if (n.status === "lendo") st = <span className="pill"><span className="spin" /> Lendo o documento…</span>;
-  else if (n.status === "pronto") st = <span className="pill"><Ic n="check" s={16} w={2.6} /> Lido automaticamente</span>;
+  else if (n.status === "pronto") st = <span className="pill"><Ic n="check" s={16} w={2.6} /> Lido automaticamente{pags}</span>;
   else if (n.status === "manual") st = <span className="pill"><Ic n="edit" s={16} w={2.2} /> Não consegui ler. Preencha</span>;
   const pronto = ["pronto", "manual"].includes(n.status);
   return (
@@ -795,7 +974,7 @@ function Lote({ lote, fechar, abrir }) {
     return <><span className="spin" /> {x.status === "lendo" ? "Lendo…" : "Enviando…"}</>;
   };
   return (
-    <div className={`wrap ${lote.destino === "exames" ? "s-exa" : "s-rec"}`} style={{ paddingBottom: 40 }}>
+    <div className={`wrap ${lote.destino === "exames" || lote.destino === "fitmass" ? "s-exa" : "s-rec"}`} style={{ paddingBottom: 40 }}>
       <header className="hdr"><h1 className="grow">{acabou ? `${salvos} de ${total} salvos` : `Salvando ${feitos} de ${total}…`}</h1></header>
       <div className="list" style={{ marginTop: 16 }}>{its.map((x) => (
         <button key={x.id} className="item" disabled={x.status !== "sem-leitura" && x.status !== "salvo"} onClick={() => abrir(x.id)}>
@@ -937,6 +1116,7 @@ function Detalhe({ doc, urls, fechar, toast, carregar, apagarDoc, dados, user })
   }, [doc]);
   if (!doc || !f) return <div className="wrap"><Cab titulo="Documento" onVoltar={fechar} /><p className="note">Este item foi apagado.</p></div>;
   const ex = f.categoria === "exame";
+  const fit = ex && f.exame_tipo === "fitmass";
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
   const fld = (id, label, type = "text") => (
     <div className="fld"><label htmlFor={`d-${id}`}>{label}</label><input id={`d-${id}`} type={type} value={f[id] || ""} autoComplete="off" onChange={(e) => set(id, e.target.value)} /></div>
@@ -953,12 +1133,14 @@ function Detalhe({ doc, urls, fechar, toast, carregar, apagarDoc, dados, user })
   const mini = doc.miniatura_path && urls[doc.miniatura_path];
   return (
     <div className={`wrap ${ex || f.categoria === "pedido" ? "s-exa" : "s-rec"}`}>
-      <Cab titulo={ex ? "Exame" : TIPO[f.categoria]} onVoltar={fechar} />
+      <Cab titulo={fit ? "FitMass" : ex ? "Exame" : TIPO[f.categoria]} onVoltar={fechar} />
       <div className="detail-img">{mini ? <a href={mini} target="_blank" rel="noopener" aria-label="Ver em tamanho grande" style={{ display: "block", width: "100%" }}><img src={mini} alt="Documento" /></a> : <Ic n="doc" s={48} w={1.6} />}</div>
       {original && <a className="linkbtn" href={original} target="_blank" rel="noopener"><Ic n="ext" s={20} /> {doc.drive_link ? "Abrir o original no Google Drive" : `Abrir ${doc.arquivo_tipo === "pdf" ? "o PDF" : "a foto"} original`}</a>}
-      <div className="seg">{seg("categoria", "receita", "Receita")}{seg("categoria", "pedido", "Pedido")}{seg("categoria", "exame", "Exame")}</div>
+      {!fit && <div className="seg">{seg("categoria", "receita", "Receita")}{seg("categoria", "pedido", "Pedido")}{seg("categoria", "exame", "Exame")}</div>}
       <div className="form">
-        {ex ? <>{fld("exame_nome", "Nome do exame")}{fld("local", "Laboratório ou hospital")}
+        {fit ? <><div className="row2">{fld("data", "Data", "date")}{fld("local", "Local")}</div>
+          {(doc.medidas || []).length > 0 && <div className="fit">{doc.medidas.map((m, i) => <div key={i} className="fit-l"><span>{m.nome}</span><b>{fitValor(m)}</b></div>)}</div>}</>
+        : ex ? <>{fld("exame_nome", "Nome do exame")}{fld("local", "Laboratório ou hospital")}
           <div className="row2">{fld("data", "Data", "date")}<div className="fld"><label>Tipo</label><div className="seg" style={{ padding: 3 }}>{seg("exame_tipo", "lab", "Lab")}{seg("exame_tipo", "img", "Imagem")}</div></div></div></>
           : <>{fld("medico", "Médico")}
             <div className="fld"><label htmlFor="d-especialidade">Especialidade</label><input id="d-especialidade" list="especialidades" value={f.especialidade || ""} placeholder="Ex.: Cardiologista" autoComplete="off" onChange={(e) => set("especialidade", e.target.value)} /></div>
