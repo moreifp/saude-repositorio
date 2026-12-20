@@ -9,7 +9,8 @@
 - Front: Cloudflare Workers, SPA estática de `dist/`, em https://saude.evoque.global.
   Publicar: `python3 ~/mnt/evoque/.ferramentas/saude_publicar.py` (build + deploy).
 - Back: Supabase do **gerenciador-casa** (ref `zbntjvgbghftpkwcgasr`), separado por prefixo:
-  - tabelas `saude_documentos`, `saude_remedios`, `saude_doencas`, `saude_cirurgias`, `saude_perfil`;
+  - tabelas `saude_perfil`, `saude_documentos`, `saude_anexos`, `saude_remedios`, `saude_doencas`, `saude_cirurgias`, `saude_notas`, `saude_chaves`;
+  - schema versionado em `supabase/migrations/` (base extraída do banco em 24/10/2026; cada mudança no banco ganha um arquivo novo);
   - RLS: cada conta só vê o que é dela (`user_id = auth.uid()`) e só entram as contas da função `saude_dono()`: `fausto.moreira@gmail.com`, `guimaga@gmail.com` e `guimaga@icloud.com` (irmão). Para incluir alguém: `saude_dono()`, `CONTAS` em `src/supabase.js` e `SAUDE_OUTRAS_CONTAS`/`CONTAS` na Edge Function;
   - buckets privados `saude-miniaturas` (miniatura da lista) e `saude-inbox` (original até ir para o Drive);
   - Edge Function `saude-documento` (ler com o Claude, mandar ao Drive, reenviar pendentes).

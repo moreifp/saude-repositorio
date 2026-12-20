@@ -4,3 +4,6 @@ dist
 .wrangler
 .teste
 vite.config.js.timestamp-*
+
+# lixo de build do Vite
+vite.config.*.timestamp-*
