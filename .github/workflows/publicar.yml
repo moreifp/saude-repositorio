@@ -1,0 +1,42 @@
+# Publicação automática: a cada mudança, monta e publica o app na Cloudflare.
+# Não depende de nenhum Mac. Funções e banco (pasta supabase/) continuam publicados à parte.
+name: Publicar na Cloudflare
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "supabase/**"
+      - "**.md"
+  workflow_dispatch:
+
+concurrency:
+  group: publicar
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      # Valores públicos (vão dentro do app que o navegador baixa); não são segredo.
+      VITE_SUPABASE_URL: https://zbntjvgbghftpkwcgasr.supabase.co
+      VITE_SUPABASE_PUBLISHABLE_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpibnRqdmdiZ2hmdHBrd2NnYXNyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE0MDI1NTYsImV4cCI6MjEwNjk3ODU1Nn0._eFpdpWXbsXFFo8jgMj_8wshICXYvE3zd4mxrPQC7OM
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx vite build
+      - name: Publicar na Cloudflare
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
